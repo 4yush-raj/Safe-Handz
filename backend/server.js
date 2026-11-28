@@ -18,6 +18,52 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+const AGENT_KEY = process.env.CYBERGUARD_AGENT_KEY || "cg-demo-4thsem-2026";
+const patchState = {
+  hsts: false, csp: false, security_headers: false,
+  secure_cookies: false, hide_banner: false, block_dotenv: false, fix_html: false,
+};
+
+app.get("/_cyberguard/status", (req, res) => {
+  res.json({ agent: "cyberguard-msme-agent", version: "1.0.0", patches: patchState });
+});
+
+app.post("/_cyberguard/apply-patch", (req, res) => {
+  if (req.header("X-CyberGuard-Agent-Key") !== AGENT_KEY) {
+    return res.status(401).json({ detail: "Invalid Agent Key" });
+  }
+  const applied = [];
+  for (const p of req.body?.patches || []) {
+    if (p in patchState) { patchState[p] = true; applied.push(p); }
+  }
+  res.json({ status: "patched", applied_patches: applied, patches: patchState });
+});
+
+app.post("/_cyberguard/rollback", (req, res) => {
+  if (req.header("X-CyberGuard-Agent-Key") !== AGENT_KEY) {
+    return res.status(401).json({ detail: "Invalid Agent Key" });
+  }
+  Object.keys(patchState).forEach((k) => (patchState[k] = false));
+  res.json({ status: "rolled_back", patches: patchState });
+});
+
+app.use((req, res, next) => {
+  if (patchState.block_dotenv && (req.path.startsWith("/.env") || req.path.startsWith("/.git"))) {
+    return res.status(404).send("Blocked by CyberGuard Agent");
+  }
+  if (patchState.hide_banner) res.removeHeader("X-Powered-By");
+  if (patchState.hsts) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  if (patchState.csp) {
+    res.setHeader("Content-Security-Policy", "default-src 'self' https: data:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; object-src 'none'; frame-ancestors 'self'");
+  }
+  if (patchState.security_headers) {
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  next();
+});
+
 // Database Connection Middleware for Serverless Environment
 const prisma = require('./prismaClient');
 app.use(async (req, res, next) => {
